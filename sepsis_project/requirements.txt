@@ -1,0 +1,8 @@
+icu-sepsis
+gymnasium
+numpy
+pandas
+matplotlib
+seaborn
+jupyter
+ipykernel
