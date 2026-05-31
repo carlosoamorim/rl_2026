@@ -1,8 +1,0 @@
-{
-  "random_mean_return": 0.6335850000000001,
-  "random_survival_rate_pct": 73.7,
-  "q_learning_mean_return": 0.72354,
-  "q_learning_survival_rate_pct": 75.7,
-  "policy_iteration_mean_return": 0.7861775,
-  "policy_iteration_survival_rate_pct": 82.39999999999999
-}
