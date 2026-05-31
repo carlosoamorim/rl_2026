@@ -99,6 +99,8 @@ def train_tabular_q_learning(
     alpha: float = 0.1,
     gamma: float = 0.99,
     epsilon: float = 0.2,
+    epsilon_end: float | None = None,
+    epsilon_decay_fraction: float | None = None,
     seed: int = 42,
     progress_every: int = 500,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -114,8 +116,15 @@ def train_tabular_q_learning(
             done = False
             total_reward = 0.0
 
+            if epsilon_end is None or epsilon_decay_fraction is None or epsilon_decay_fraction <= 0.0:
+                epsilon_current = float(epsilon)
+            else:
+                decay_episodes = max(1, int(episodes * float(epsilon_decay_fraction)))
+                progress = min(float(episode) / float(decay_episodes), 1.0)
+                epsilon_current = float(epsilon) + progress * (float(epsilon_end) - float(epsilon))
+
             while not done:
-                if np.random.rand() < epsilon:
+                if rng.random() < epsilon_current:
                     action = env.action_space.sample()
                 else:
                     action = int(np.argmax(q_table[int(state)]))
@@ -132,7 +141,10 @@ def train_tabular_q_learning(
             rewards_history.append(total_reward)
 
             if progress_every > 0 and (episode + 1) % progress_every == 0:
-                print(f"Episode {episode + 1}/{episodes} | Mean(100): {np.mean(rewards_history[-100:]):.4f}")
+                print(
+                    f"Episode {episode + 1}/{episodes} | Mean(100): {np.mean(rewards_history[-100:]):.4f} "
+                    f"| epsilon={epsilon_current:.4f}"
+                )
     finally:
         env.close()
 
@@ -179,12 +191,13 @@ def run_clinical_random_baseline(
     env_factory: Callable[[], object],
     n_episodes: int = 1000,
     seed: int = 42,
-) -> dict[str, float]:
+) -> dict[str, float | list[float]]:
     """Evaluate random policy in Config B and split metrics by wrapper conditions."""
     rng = np.random.default_rng(seed)
     env = env_factory()
 
     all_returns: list[float] = []
+    all_survival_flags: list[float] = []
     noisy_returns: list[float] = []
     clean_returns: list[float] = []
     missing_returns: list[float] = []
@@ -209,6 +222,7 @@ def run_clinical_random_baseline(
                 done = bool(terminated or truncated)
 
             all_returns.append(total_reward)
+            all_survival_flags.append(1.0 if total_reward > 0.0 else 0.0)
             if is_noisy:
                 noisy_returns.append(total_reward)
             else:
@@ -230,6 +244,8 @@ def run_clinical_random_baseline(
     return {
         "mean_return": float(np.mean(all_returns_np)) if all_returns else 0.0,
         "survival_rate_pct": survival_rate,
+        "eval_returns": [float(x) for x in all_returns],
+        "eval_survival_flags": [float(x) for x in all_survival_flags],
         "noisy_mean_return": _safe_mean(noisy_returns),
         "clean_mean_return": _safe_mean(clean_returns),
         "missing_mean_return": _safe_mean(missing_returns),

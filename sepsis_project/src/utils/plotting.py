@@ -7,8 +7,6 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 import numpy as np
 
-from .common import moving_average
-
 
 PLOT_COLORS: dict[str, str] = {
     "random": "#4C78A8",
@@ -17,6 +15,10 @@ PLOT_COLORS: dict[str, str] = {
     "dqn": "#72B7B2",
     "ppo": "#54A24B",
 }
+
+LEARNING_WINDOW = 200
+EVAL_WINDOW = 50
+RAW_ALPHA = 0.08
 
 
 def _ensure_parent(path: str | Path) -> Path:
@@ -40,6 +42,33 @@ def _pick_color(name: str, index: int) -> str:
 
     palette_fallback = ["#4C78A8", "#F58518", "#E45756", "#72B7B2", "#54A24B", "#B279A2"]
     return palette_fallback[index % len(palette_fallback)]
+
+
+def _resolve_window(window: int | None, context: str, series_size: int) -> int:
+    context_norm = context.strip().lower()
+    if context_norm not in {"learning", "evaluation"}:
+        raise ValueError("context must be 'learning' or 'evaluation'")
+
+    default_window = LEARNING_WINDOW if context_norm == "learning" else EVAL_WINDOW
+    selected = default_window if window is None else int(window)
+    return max(1, min(selected, series_size))
+
+
+def _rolling_mean_full_length(values: np.ndarray, window: int) -> np.ndarray:
+    """Return rolling mean preserving input length."""
+    if values.size == 0:
+        return values
+
+    if window <= 1:
+        return values.copy()
+
+    cumsum = np.cumsum(np.insert(values, 0, 0.0))
+    rolling = (cumsum[window:] - cumsum[:-window]) / float(window)
+
+    out = np.empty(values.size, dtype=float)
+    out[: window - 1] = rolling[0]
+    out[window - 1 :] = rolling
+    return out
 
 
 def plot_state_visitation_and_reward_sparsity(
@@ -74,15 +103,24 @@ def plot_smoothed_return_curve(
     returns: np.ndarray | list[float],
     label: str,
     title: str,
-    window: int = 50,
+    window: int | None = None,
     output_path: str | Path | None = None,
+    context: str = "learning",
+    raw_alpha: float = RAW_ALPHA,
 ) -> None:
-    """Plot a single smoothed return curve with shared project styling."""
+    """Plot return with faint raw history plus a full-length rolling mean."""
     returns_arr = np.asarray(returns, dtype=float)
-    smooth = moving_average(returns_arr, window=window)
+    if returns_arr.size == 0:
+        return
+
+    resolved_window = _resolve_window(window, context, returns_arr.size)
+    smooth = _rolling_mean_full_length(returns_arr, resolved_window)
+    episodes = np.arange(returns_arr.size)
+    color = _pick_color(label, 0)
 
     plt.figure(figsize=(10, 4))
-    plt.plot(smooth, linewidth=2.2, color=_pick_color(label, 0), label=f"{label} moving avg ({window})")
+    plt.plot(episodes, returns_arr, linewidth=1.0, color=color, alpha=raw_alpha, label="Raw return")
+    plt.plot(episodes, smooth, linewidth=2.4, color=color, label=f"Mean return (window={resolved_window})")
     plt.title(title)
     plt.xlabel("Episode")
     plt.ylabel("Return")
@@ -98,27 +136,40 @@ def plot_return_and_survival_curve(
     returns: np.ndarray | list[float],
     label: str,
     title: str,
-    window: int = 50,
+    window: int | None = None,
     output_path: str | Path | None = None,
+    survival_flags: np.ndarray | list[float] | None = None,
+    context: str = "learning",
+    raw_alpha: float = RAW_ALPHA,
 ) -> None:
-    """Plot smoothed return and cumulative survival rate in one figure."""
+    """Plot return and cumulative survival curve."""
     returns_arr = np.asarray(returns, dtype=float)
     if returns_arr.size == 0:
         return
 
-    smooth_returns = moving_average(returns_arr, window=window)
-    survival_curve = (np.cumsum(returns_arr > 0.0) / np.arange(1, returns_arr.size + 1)) * 100.0
+    resolved_window = _resolve_window(window, context, returns_arr.size)
+    smooth_returns = _rolling_mean_full_length(returns_arr, resolved_window)
+    episodes = np.arange(returns_arr.size)
+
+    if survival_flags is None:
+        survival_binary = (returns_arr > 0.0).astype(float)
+    else:
+        survival_binary = np.asarray(survival_flags, dtype=float)
+        if survival_binary.size != returns_arr.size:
+            raise ValueError("survival_flags must have the same length as returns")
+    survival_curve = (np.cumsum(survival_binary) / np.arange(1, returns_arr.size + 1)) * 100.0
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     color = _pick_color(label, 0)
 
-    axes[0].plot(smooth_returns, linewidth=2.2, color=color)
+    axes[0].plot(episodes, returns_arr, linewidth=1.0, color=color, alpha=raw_alpha)
+    axes[0].plot(episodes, smooth_returns, linewidth=2.4, color=color)
     axes[0].set_title("Return")
     axes[0].set_xlabel("Episode")
-    axes[0].set_ylabel("Smoothed return")
+    axes[0].set_ylabel("Return")
     axes[0].grid(True, linestyle=":", alpha=0.5)
 
-    axes[1].plot(survival_curve, linewidth=2.2, color=color)
+    axes[1].plot(episodes, survival_curve, linewidth=2.2, color=color)
     axes[1].set_title("Survival Rate")
     axes[1].set_xlabel("Episode")
     axes[1].set_ylabel("Survival rate (%)")
@@ -134,18 +185,29 @@ def plot_return_and_survival_curve(
 def plot_return_curves_comparison(
     curves: Mapping[str, np.ndarray | list[float]],
     title: str,
-    window: int = 50,
+    window: int | None = None,
     output_path: str | Path | None = None,
+    context: str = "evaluation",
+    raw_alpha: float = RAW_ALPHA,
+    show_raw_background: bool = False,
 ) -> None:
-    """Plot multiple smoothed return curves in a single figure with shared styling."""
+    """Plot multiple return series with optional raw background and full-length means."""
     plt.figure(figsize=(10, 4))
     for idx, (label, values) in enumerate(curves.items()):
-        smooth = moving_average(np.asarray(values, dtype=float), window=window)
-        plt.plot(smooth, linewidth=2.2, label=f"{label} (moving avg {window})", color=_pick_color(label, idx))
+        values_arr = np.asarray(values, dtype=float)
+        if values_arr.size == 0:
+            continue
+        resolved_window = _resolve_window(window, context, values_arr.size)
+        smooth = _rolling_mean_full_length(values_arr, resolved_window)
+        x = np.arange(values_arr.size)
+        color = _pick_color(label, idx)
+        if show_raw_background:
+            plt.plot(x, values_arr, linewidth=1.0, color=color, alpha=raw_alpha)
+        plt.plot(x, smooth, linewidth=2.2, label=f"{label} return (window={resolved_window})", color=color)
 
     plt.title(title)
     plt.xlabel("Episode")
-    plt.ylabel("Smoothed return")
+    plt.ylabel("Return")
     plt.legend()
     plt.grid(True, linestyle=":", alpha=0.5)
     plt.tight_layout()
@@ -198,6 +260,7 @@ def plot_return_curve(
         title=title,
         window=window,
         output_path=output_path,
+        context="learning",
     )
 
 

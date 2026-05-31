@@ -49,7 +49,7 @@ def evaluate_sb3_policy(
     n_episodes: int = 1000,
     seed: int = 42,
     max_steps: int = 1000,
-) -> tuple[float, float, np.ndarray]:
+) -> tuple[float, float, np.ndarray, np.ndarray]:
     """Evaluate SB3 model with deterministic actions across episodes."""
     env = env_factory()
     returns: list[float] = []
@@ -81,6 +81,7 @@ def evaluate_sb3_policy(
         env.close()
 
     returns_np = np.asarray(returns, dtype=float)
-    survival_rate_pct = float(np.mean(np.asarray(survivals, dtype=float)) * 100.0) if survivals else 0.0
+    survival_np = np.asarray(survivals, dtype=float)
+    survival_rate_pct = float(np.mean(survival_np) * 100.0) if survivals else 0.0
 
-    return float(np.mean(returns_np)) if returns else 0.0, survival_rate_pct, returns_np
+    return float(np.mean(returns_np)) if returns else 0.0, survival_rate_pct, returns_np, survival_np
