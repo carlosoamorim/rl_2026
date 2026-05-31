@@ -18,14 +18,17 @@ Reinforcement Learning project for ICU sepsis treatment optimization.
 2. `notebooks/02_config_b_continuous.ipynb`
    - Continuous-observation setting (Config B)
    - Clinical wrappers and random baseline scaffold
-3. `notebooks/03_comparison.ipynb`
+3. `notebooks/03_extra.ipynb`
+   - Sandbox notebook for trying extra ideas
+4. `notebooks/04_comparison.ipynb`
    - Consolidated comparison across Config A and Config B
 
 ## Run Order
 
 1. Run notebook 1 (Config A)
 2. Run notebook 2 (Config B)
-3. Run notebook 3 (comparison)
+3. Optional: run notebook 3 for extra experiments
+4. Run notebook 4 (comparison)
 
 ## Notes About Repository Name
 

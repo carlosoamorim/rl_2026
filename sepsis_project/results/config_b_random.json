@@ -1,0 +1,23 @@
+{
+  "schema_version": 2,
+  "config": "B",
+  "algorithm": "random",
+  "seed": 42,
+  "device": "cuda",
+  "device_name": "NVIDIA GeForce RTX 5060",
+  "evaluation": {
+    "episodes": 1000,
+    "plot_window": 50
+  },
+  "metrics": {
+    "mean_return": 0.57111,
+    "survival_rate_pct": 66.8
+  },
+  "wrapper_diagnostics": {
+    "noisy_mean_return": 0.5802272727272727,
+    "clean_mean_return": 0.5691626213592234,
+    "missing_mean_return": 0.5679545454545455,
+    "no_missing_mean_return": 0.5717335329341318,
+    "acute_event_rate_pct": 7.5
+  }
+}
