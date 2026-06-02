@@ -18,6 +18,12 @@ from .plotting import (
     plot_state_visitation_and_reward_sparsity,
 )
 from .sb3_helpers import EpisodeReturnCallback, detect_torch_device, evaluate_sb3_policy
+from .tuning import (
+    run_sb3_hyperparameter_search,
+    run_sb3_random_search,
+    sample_random_search_candidates,
+    train_and_evaluate_sb3,
+)
 
 __all__ = [
     "evaluate_discrete_policy_detailed",
@@ -36,4 +42,8 @@ __all__ = [
     "EpisodeReturnCallback",
     "detect_torch_device",
     "evaluate_sb3_policy",
+    "run_sb3_hyperparameter_search",
+    "run_sb3_random_search",
+    "sample_random_search_candidates",
+    "train_and_evaluate_sb3",
 ]
