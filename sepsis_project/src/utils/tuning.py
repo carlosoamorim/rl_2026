@@ -76,6 +76,39 @@ def _sample_from_spec(spec: Mapping[str, Any], rng: np.random.Generator) -> Any:
     raise ValueError(f"Unsupported search space type: {spec_type}")
 
 
+def _suggest_from_optuna_trial(trial, name: str, spec: Mapping[str, Any]) -> Any:
+    spec_type = str(spec.get("type", "categorical")).lower().strip()
+
+    if spec_type == "categorical":
+        values = list(spec["values"])
+        if not values:
+            raise ValueError("categorical search space requires at least one value")
+        return trial.suggest_categorical(name, values)
+
+    if spec_type == "int":
+        low = int(spec["low"])
+        high = int(spec["high"])
+        step = int(spec.get("step", 1))
+        log = bool(spec.get("log", False))
+        return trial.suggest_int(name, low, high, step=step, log=log)
+
+    if spec_type == "uniform":
+        low = float(spec["low"])
+        high = float(spec["high"])
+        sampled = float(trial.suggest_float(name, low, high))
+        decimals = spec.get("decimals")
+        return round(sampled, int(decimals)) if decimals is not None else sampled
+
+    if spec_type == "loguniform":
+        low = float(spec["low"])
+        high = float(spec["high"])
+        sampled = float(trial.suggest_float(name, low, high, log=True))
+        decimals = spec.get("decimals")
+        return round(sampled, int(decimals)) if decimals is not None else sampled
+
+    raise ValueError(f"Unsupported search space type: {spec_type}")
+
+
 def sample_random_search_candidates(
     *,
     search_space: Mapping[str, Mapping[str, Any]],
@@ -311,3 +344,141 @@ def run_sb3_random_search(
         for key, spec in search_space.items()
     }
     return result
+
+
+def run_sb3_optuna_search(
+    *,
+    model_cls,
+    algorithm_name: str,
+    env_factory: Callable[[], object],
+    base_params: Mapping[str, Any],
+    search_space: Mapping[str, Mapping[str, Any]],
+    n_trials: int,
+    search_total_timesteps: int,
+    eval_episodes: int,
+    seed: int = 42,
+    device: str = "auto",
+    progress_every: int = 0,
+    policy: str = "MlpPolicy",
+    include_baseline: bool = True,
+) -> dict[str, Any]:
+    """Run a lightweight Optuna search over an SB3 configuration space."""
+    try:
+        import optuna
+    except ModuleNotFoundError as exc:
+        raise ModuleNotFoundError(
+            "Optuna is required for run_sb3_optuna_search. Install it with `pip install optuna`."
+        ) from exc
+
+    if n_trials <= 0:
+        raise ValueError("n_trials must be positive")
+
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    sampler = optuna.samplers.TPESampler(seed=seed)
+    study = optuna.create_study(direction="maximize", sampler=sampler)
+
+    results: list[dict[str, Any]] = []
+
+    if include_baseline:
+        print(f"[{algorithm_name.upper()}] Baseline evaluation before Optuna search")
+        baseline_result = train_and_evaluate_sb3(
+            model_cls=model_cls,
+            algorithm_name=algorithm_name,
+            env_factory=env_factory,
+            params=base_params,
+            total_timesteps=search_total_timesteps,
+            eval_episodes=eval_episodes,
+            seed=seed,
+            device=device,
+            progress_every=progress_every,
+            policy=policy,
+        )
+        baseline_result["candidate_name"] = "baseline"
+        baseline_result["candidate_overrides"] = {}
+        results.append(baseline_result)
+        print(
+            f"Baseline result: mean_return={baseline_result['metrics']['mean_return']:.4f} | "
+            f"survival={baseline_result['metrics']['survival_rate_pct']:.2f}%"
+        )
+
+    def objective(trial) -> float:
+        overrides = {
+            key: _suggest_from_optuna_trial(trial, key, spec)
+            for key, spec in search_space.items()
+        }
+        merged_params = _merge_params(base_params, overrides)
+        candidate_name = f"trial_{trial.number:02d}"
+
+        print(f"[{algorithm_name.upper()}] Optuna trial {trial.number + 1}/{n_trials}: {candidate_name}")
+        print(f"Overrides: {overrides}")
+
+        candidate_result = train_and_evaluate_sb3(
+            model_cls=model_cls,
+            algorithm_name=algorithm_name,
+            env_factory=env_factory,
+            params=merged_params,
+            total_timesteps=search_total_timesteps,
+            eval_episodes=eval_episodes,
+            seed=seed,
+            device=device,
+            progress_every=progress_every,
+            policy=policy,
+        )
+        candidate_result["candidate_name"] = candidate_name
+        candidate_result["candidate_overrides"] = {
+            key: _jsonable(value) for key, value in overrides.items()
+        }
+        candidate_result["trial_number"] = int(trial.number)
+        results.append(candidate_result)
+
+        mean_return = float(candidate_result["metrics"]["mean_return"])
+        survival_rate = float(candidate_result["metrics"]["survival_rate_pct"])
+        trial.set_user_attr("candidate_name", candidate_name)
+        trial.set_user_attr("survival_rate_pct", survival_rate)
+        trial.set_user_attr("train_config", candidate_result["train_config"])
+
+        print(f"Result: mean_return={mean_return:.4f} | survival={survival_rate:.2f}%")
+        return mean_return
+
+    study.optimize(objective, n_trials=n_trials)
+
+    ranked = sorted(
+        results,
+        key=lambda item: (
+            float(item["metrics"]["mean_return"]),
+            float(item["metrics"]["survival_rate_pct"]),
+        ),
+        reverse=True,
+    )
+
+    for rank, item in enumerate(ranked, start=1):
+        item["rank"] = int(rank)
+
+    best_candidate = deepcopy(ranked[0]) if ranked else None
+    best_trial = None
+    if study.best_trial is not None:
+        best_trial = {
+            "number": int(study.best_trial.number),
+            "value": float(study.best_trial.value),
+            "params": {key: _jsonable(value) for key, value in study.best_trial.params.items()},
+            "user_attrs": {
+                key: _jsonable(value) for key, value in study.best_trial.user_attrs.items()
+            },
+        }
+
+    return {
+        "algorithm": algorithm_name.lower(),
+        "seed": int(seed),
+        "search_type": "optuna",
+        "search_total_timesteps": int(search_total_timesteps),
+        "eval_episodes": int(eval_episodes),
+        "n_trials": int(n_trials),
+        "include_baseline": bool(include_baseline),
+        "search_space": {
+            key: {inner_key: _jsonable(inner_value) for inner_key, inner_value in spec.items()}
+            for key, spec in search_space.items()
+        },
+        "candidates": ranked,
+        "best_candidate": best_candidate,
+        "best_trial": best_trial,
+    }
