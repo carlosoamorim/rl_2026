@@ -71,6 +71,25 @@ def _rolling_mean_full_length(values: np.ndarray, window: int) -> np.ndarray:
     return out
 
 
+def _focused_ylim(series_list: list[np.ndarray], padding_ratio: float = 0.08) -> tuple[float, float] | None:
+    """Return a tight y-axis range that covers observed values with small padding."""
+    finite_values = [series[np.isfinite(series)] for series in series_list if series.size > 0]
+    finite_values = [series for series in finite_values if series.size > 0]
+    if not finite_values:
+        return None
+
+    combined = np.concatenate(finite_values)
+    lower = float(np.min(combined))
+    upper = float(np.max(combined))
+
+    if np.isclose(lower, upper):
+        pad = max(abs(lower) * padding_ratio, 1e-3)
+    else:
+        pad = (upper - lower) * padding_ratio
+
+    return lower - pad, upper + pad
+
+
 def plot_state_visitation_and_reward_sparsity(
     visited_states: list[int],
     reward_max_by_state: np.ndarray,
@@ -107,6 +126,8 @@ def plot_smoothed_return_curve(
     output_path: str | Path | None = None,
     context: str = "learning",
     raw_alpha: float = RAW_ALPHA,
+    show_raw: bool = True,
+    focus_ylim: bool = False,
 ) -> None:
     """Plot return with faint raw history plus a full-length rolling mean."""
     returns_arr = np.asarray(returns, dtype=float)
@@ -117,13 +138,20 @@ def plot_smoothed_return_curve(
     smooth = _rolling_mean_full_length(returns_arr, resolved_window)
     episodes = np.arange(returns_arr.size)
     color = _pick_color(label, 0)
+    focus_series = [smooth]
+    if show_raw:
+        focus_series.insert(0, returns_arr)
+    resolved_ylim = _focused_ylim(focus_series, padding_ratio=0.08) if focus_ylim else None
 
     plt.figure(figsize=(10, 4))
-    plt.plot(episodes, returns_arr, linewidth=1.0, color=color, alpha=raw_alpha, label="Raw return")
+    if show_raw:
+        plt.plot(episodes, returns_arr, linewidth=1.0, color=color, alpha=raw_alpha, label="Raw return")
     plt.plot(episodes, smooth, linewidth=2.4, color=color, label=f"Mean return (window={resolved_window})")
     plt.title(title)
     plt.xlabel("Episode")
     plt.ylabel("Return")
+    if resolved_ylim is not None:
+        plt.ylim(*resolved_ylim)
     plt.legend()
     plt.grid(True, linestyle=":", alpha=0.5)
     plt.tight_layout()
@@ -141,6 +169,9 @@ def plot_return_and_survival_curve(
     survival_flags: np.ndarray | list[float] | None = None,
     context: str = "learning",
     raw_alpha: float = RAW_ALPHA,
+    show_raw_return: bool = True,
+    return_ylim: tuple[float, float] | None = None,
+    focus_ylim: bool = False,
 ) -> None:
     """Plot return and cumulative survival curve."""
     returns_arr = np.asarray(returns, dtype=float)
@@ -150,6 +181,10 @@ def plot_return_and_survival_curve(
     resolved_window = _resolve_window(window, context, returns_arr.size)
     smooth_returns = _rolling_mean_full_length(returns_arr, resolved_window)
     episodes = np.arange(returns_arr.size)
+    focus_series = [smooth_returns]
+    if show_raw_return:
+        focus_series.insert(0, returns_arr)
+    resolved_ylim = return_ylim or (_focused_ylim(focus_series, padding_ratio=0.08) if focus_ylim else None)
 
     if survival_flags is None:
         survival_binary = (returns_arr > 0.0).astype(float)
@@ -162,11 +197,14 @@ def plot_return_and_survival_curve(
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     color = _pick_color(label, 0)
 
-    axes[0].plot(episodes, returns_arr, linewidth=1.0, color=color, alpha=raw_alpha)
+    if show_raw_return:
+        axes[0].plot(episodes, returns_arr, linewidth=1.0, color=color, alpha=raw_alpha)
     axes[0].plot(episodes, smooth_returns, linewidth=2.4, color=color)
     axes[0].set_title("Return")
     axes[0].set_xlabel("Episode")
     axes[0].set_ylabel("Return")
+    if resolved_ylim is not None:
+        axes[0].set_ylim(*resolved_ylim)
     axes[0].grid(True, linestyle=":", alpha=0.5)
 
     axes[1].plot(episodes, survival_curve, linewidth=2.2, color=color)
@@ -190,8 +228,11 @@ def plot_return_curves_comparison(
     context: str = "evaluation",
     raw_alpha: float = RAW_ALPHA,
     show_raw_background: bool = False,
+    return_ylim: tuple[float, float] | None = None,
+    focus_ylim: bool = False,
 ) -> None:
     """Plot multiple return series with optional raw background and full-length means."""
+    y_series: list[np.ndarray] = []
     plt.figure(figsize=(10, 4))
     for idx, (label, values) in enumerate(curves.items()):
         values_arr = np.asarray(values, dtype=float)
@@ -202,12 +243,18 @@ def plot_return_curves_comparison(
         x = np.arange(values_arr.size)
         color = _pick_color(label, idx)
         if show_raw_background:
+            y_series.append(values_arr)
+        y_series.append(smooth)
+        if show_raw_background:
             plt.plot(x, values_arr, linewidth=1.0, color=color, alpha=raw_alpha)
         plt.plot(x, smooth, linewidth=2.2, label=f"{label} return (window={resolved_window})", color=color)
 
     plt.title(title)
     plt.xlabel("Episode")
     plt.ylabel("Return")
+    resolved_ylim = return_ylim or (_focused_ylim(y_series, padding_ratio=0.08) if focus_ylim else None)
+    if resolved_ylim is not None:
+        plt.ylim(*resolved_ylim)
     plt.legend()
     plt.grid(True, linestyle=":", alpha=0.5)
     plt.tight_layout()
